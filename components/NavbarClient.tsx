@@ -11,10 +11,10 @@ import { getInitials } from "@/utils/get-initials";
 
 const BASE_NAV_LINKS = [
   { key: "home", label: "Home", href: "/" },
-  { key: "about", label: "About", href: "/#about" },
+  { key: "about", label: "About", href: "/about" },
   { key: "gallery", label: "Gallery", href: "/gallery" },
   { key: "events", label: "Events", href: "/events" },
-  { key: "committee", label: "Committee", href: "/#mainboard" },
+  { key: "committee", label: "Committee", href: "/committee" },
   { key: "contact", label: "Contact", href: "/#contact" },
 ];
 
