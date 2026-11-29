@@ -6,7 +6,15 @@ import { createClient } from "@/lib/supabase/server";
 import { getSiteSettings } from "@/lib/supabase/settings";
 import { DEFAULT_SITE_SETTINGS } from "@/types/settings";
 
-export default async function LoginPage() {
+interface LoginPageProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+function firstValue(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export default async function LoginPage({ searchParams }: LoginPageProps) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -15,6 +23,9 @@ export default async function LoginPage() {
   if (user) {
     redirect("/dashboard");
   }
+
+  const params = await searchParams;
+  const hasInvalidInvite = firstValue(params.error) === "invalid_invite";
 
   const settings = await getSiteSettings().catch(() => DEFAULT_SITE_SETTINGS);
   const logoUrl = settings.logo_url || "/images/percussion-club-logo.jpg";
@@ -39,6 +50,16 @@ export default async function LoginPage() {
               Sign in to access the {settings.club_name} portal.
             </p>
           </div>
+
+          {hasInvalidInvite && (
+            <p
+              role="alert"
+              className="mt-6 rounded-sm border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600"
+            >
+              This invitation link is invalid, expired or has already been used. Please ask an
+              administrator to send a new invitation.
+            </p>
+          )}
 
           <div className="mt-8">
             <LoginForm />

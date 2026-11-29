@@ -1,7 +1,16 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PROTECTED_PREFIXES = ["/dashboard", "/profile", "/instruments", "/admin", "/my-requests", "/my-borrowings", "/announcements"];
+const PROTECTED_PREFIXES = [
+  "/dashboard",
+  "/profile",
+  "/complete-profile",
+  "/instruments",
+  "/admin",
+  "/my-requests",
+  "/my-borrowings",
+  "/announcements",
+];
 // /reset-password is intentionally NOT protected here — it needs its own
 // server-side session check (see app/reset-password/page.tsx) so a
 // missing/expired recovery link can redirect to a friendly
@@ -25,10 +34,20 @@ const AUTH_ONLY_PREFIXES = ["/login", "/forgot-password"];
 //                      exempt normal member pages — only the reset step
 //                      itself, which already has its own server-side
 //                      session gate (see app/reset-password/page.tsx).
+//   - /complete-profile invited members must be able to finish onboarding
+//                      during maintenance. It remains authentication-gated
+//                      through PROTECTED_PREFIXES and its own page check.
 // Static assets (_next/*, favicon, images) are already excluded entirely by
 // this middleware's `config.matcher` in middleware.ts, so they never reach
 // this function at all.
-const GATING_EXEMPT_PREFIXES = ["/login", "/maintenance", "/admin", "/auth", "/reset-password"];
+const GATING_EXEMPT_PREFIXES = [
+  "/login",
+  "/maintenance",
+  "/admin",
+  "/auth",
+  "/reset-password",
+  "/complete-profile",
+];
 
 interface ToggleSettings {
   maintenance_mode: boolean;
@@ -83,29 +102,49 @@ export async function updateSession(request: NextRequest) {
   const isAuthOnlyRoute = AUTH_ONLY_PREFIXES.some((prefix) =>
     pathname.startsWith(prefix),
   );
+  const isCompleteProfileRoute =
+    pathname === "/complete-profile" || pathname.startsWith("/complete-profile/");
   const isGatingExempt = GATING_EXEMPT_PREFIXES.some((prefix) =>
     pathname.startsWith(prefix),
   );
 
-  // Memoized so at most one extra `profiles` lookup happens per request,
-  // even though both the maintenance check and the feature-toggle check
-  // below can each need to know whether the current user is an admin.
-  let isAdminChecked = false;
-  let isAdminCache = false;
-  async function currentUserIsAdmin(): Promise<boolean> {
-    if (isAdminChecked) return isAdminCache;
-    isAdminChecked = true;
-    if (!user) {
-      isAdminCache = false;
-      return false;
-    }
+  // Memoized so admin gating and invited-member onboarding share at most
+  // one profile lookup per request.
+  let profileChecked = false;
+  let profileCache: { role: string; full_name: string | null } | null = null;
+  async function currentUserProfile() {
+    if (profileChecked) return profileCache;
+    profileChecked = true;
+    if (!user) return null;
+
     const { data: profile } = await supabase
       .from("profiles")
-      .select("role")
+      .select("role, full_name")
       .eq("id", user.id)
       .maybeSingle();
-    isAdminCache = profile?.role === "admin";
-    return isAdminCache;
+
+    profileCache = profile;
+    return profileCache;
+  }
+
+  async function currentUserIsAdmin(): Promise<boolean> {
+    const profile = await currentUserProfile();
+    return profile?.role === "admin";
+  }
+
+  // A Supabase-invited account starts with an empty full_name because the
+  // existing auth.users trigger creates its member profile immediately.
+  // Keep only those incomplete invited accounts out of normal protected
+  // pages; existing members/admins are unaffected. This runs before
+  // maintenance gating so onboarding remains possible during maintenance.
+  if (user?.invited_at && isProtectedRoute && !isCompleteProfileRoute) {
+    const profile = await currentUserProfile();
+    if (!profile?.full_name?.trim()) {
+      const redirectUrl = request.nextUrl.clone();
+      redirectUrl.pathname = "/complete-profile";
+      redirectUrl.search = "";
+      return NextResponse.redirect(redirectUrl);
+    }
   }
 
   if (!isGatingExempt) {
